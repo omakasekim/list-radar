@@ -9,10 +9,10 @@
 ## Covered Top-50 GitHub Ecosystems
 | Ecosystem | Capability in `list-radar` |
 | :--- | :--- |
-| `awesome`, `awesome-python`, `awesome-go`, `HelloGitHub` | Live Chrome MV3 overlay injecting star-velocity sparklines, freshness badges, licenses & dead-link detection |
-| `public-apis`, `free-programming-books`, `prompts.chat` | Inline API Sandbox with latency waterfall, JSON tree explorer, `fetch`/`curl` & Zod schema generation |
+| `awesome`, `awesome-python`, `awesome-go`, `HelloGitHub` | Chrome MV3 overlay badge counting the GitHub repo links in a README; the workbench shows star-velocity sparklines, freshness, licenses and alive/dead status for its built-in sample catalog |
+| `public-apis`, `free-programming-books`, `prompts.chat` | Inline API Sandbox with request latency, JSON response tree, `fetch`/`curl` snippets & Zod schema generation (sample responses by default, optional live `fetch` for HTTPS endpoints) |
 | `awesome-selfhosted`, `project-based-learning`, `secret-knowledge` | Multi-select container network diagrammer & production `docker-compose.yml` generator |
-| `github/gitignore` | Interactive line-by-line `.gitignore` precedence & negation (`!pattern`) evaluator |
+| `github/gitignore` | Interactive line-by-line `.gitignore` precedence & negation (`!pattern`) evaluator using git's matching rules: `*`, `?`, `[...]`, `**`, anchored and directory-only patterns, and no re-inclusion of files under an excluded directory. A trailing `/` on the test path marks a directory |
 
 ## 1-Step Plugin Install (Chrome Manifest V3)
 1. Open `chrome://extensions` and enable **Developer mode**.
@@ -21,13 +21,15 @@
 ## Architecture
 ```mermaid
 flowchart LR
-  GH[GitHub Awesome README] -->|MV3 Content Script| OV[Star Velocity & Dead-Link HUD]
-  OV -->|Test Live| API[Inline API Sandbox + Zod Gen]
-  OV -->|+ Compose| DC[docker-compose Network Studio]
+  GH[GitHub Awesome README] -->|MV3 Content Script| OV[Repo-Link Count HUD]
+  CAT[Built-in Sample Catalog] --> RADAR[Star Velocity, Freshness & Alive/Dead Cards]
+  RADAR -->|Test Live| API[Inline API Sandbox + Zod Gen]
+  RADAR -->|+ Compose| DC[docker-compose Network Studio]
   GI[.gitignore Rules] --> EVAL[Precedence & Negation Tree]
 ```
 
 ## Quickstart
 ```bash
 npm install && npm run dev
+npm test           # vitest: engine tests, incl. .gitignore cases checked against `git check-ignore`
 ```
