@@ -208,45 +208,145 @@ export interface GitignoreRuleEval {
   matched: boolean;
 }
 
+interface CompiledGitignoreRule {
+  ev: GitignoreRuleEval;
+  dirOnly: boolean;
+  anchored: boolean;
+  regex: RegExp;
+}
+
+const escapeRegexChar = (c: string) => c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
+/** Translates one gitignore glob (without `!` prefix and trailing `/`) into a RegExp source. */
+function gitignoreGlobToRegexSource(glob: string): string {
+  let out = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '\\' && i + 1 < glob.length) {
+      out += escapeRegexChar(glob[++i]);
+    } else if (c === '*') {
+      let j = i;
+      while (glob[j] === '*') j++;
+      const segmentStart = i === 0 || glob[i - 1] === '/';
+      const segmentEnd = j === glob.length || glob[j] === '/';
+      if (j - i >= 2 && segmentStart && segmentEnd) {
+        if (j === glob.length) {
+          out += '.*'; // trailing "/**" (or a lone "**"): everything inside
+          i = j - 1;
+        } else {
+          out += '(?:.*/)?'; // "**/": zero or more directories
+          i = j; // also consumes the following "/"
+        }
+      } else {
+        out += '[^/]*'; // "*" (other runs of asterisks behave like a single "*")
+        i = j - 1;
+      }
+    } else if (c === '?') {
+      out += '[^/]';
+    } else if (c === '[') {
+      const close = glob.indexOf(']', i + 2);
+      if (close === -1) {
+        out += '\\[';
+        continue;
+      }
+      let body = glob.slice(i + 1, close);
+      const negate = body[0] === '!' || body[0] === '^';
+      if (negate) body = body.slice(1);
+      body = body.replace(/[\\\]]/g, '\\$&');
+      out += negate ? `[^/${body}]` : `[${body}]`;
+      i = close;
+    } else {
+      out += escapeRegexChar(c);
+    }
+  }
+  return out;
+}
+
+function compileGitignoreRules(rulesText: string): CompiledGitignoreRule[] {
+  const rules: CompiledGitignoreRule[] = [];
+  rulesText
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .forEach((raw, idx) => {
+      // Trailing spaces are ignored unless escaped with a backslash.
+      const line = raw.replace(/(?<!\\)[ \t]+$/, '');
+      if (!line.trim() || line.startsWith('#')) return;
+      const negated = line.startsWith('!');
+      let pattern = negated ? line.slice(1) : line;
+      const dirOnly = pattern.endsWith('/') && !pattern.endsWith('\\/');
+      if (dirOnly) pattern = pattern.replace(/\/+$/, '');
+      // A separator at the start or in the middle anchors the pattern to the .gitignore directory.
+      const anchored = pattern.includes('/');
+      pattern = pattern.replace(/^\/+/, '');
+      if (!pattern) return;
+      let regex: RegExp;
+      try {
+        regex = new RegExp(`^${gitignoreGlobToRegexSource(pattern)}$`);
+      } catch {
+        // e.g. an out-of-order range such as "[z-a]" while typing: it can never match.
+        regex = /(?!)/;
+      }
+      rules.push({
+        ev: { lineNumber: idx + 1, rule: line, negated, matched: false },
+        dirOnly,
+        anchored,
+        regex,
+      });
+    });
+  return rules;
+}
+
+function ruleMatches(rule: CompiledGitignoreRule, path: string, isDir: boolean): boolean {
+  if (rule.dirOnly && !isDir) return false;
+  const subject = rule.anchored ? path : path.slice(path.lastIndexOf('/') + 1);
+  return rule.regex.test(subject);
+}
+
+/**
+ * Evaluates `targetPath` (relative to the .gitignore; a trailing "/" marks a directory)
+ * with git's rules: the last matching pattern wins, `!` re-includes, and a file can never
+ * be re-included when one of its parent directories is excluded.
+ */
 export function evaluateGitignorePath(rulesText: string, targetPath: string): {
   ignored: boolean;
   winningRule: GitignoreRuleEval | null;
   evaluations: GitignoreRuleEval[];
 } {
-  const normalizedTarget = targetPath.trim().replace(/^\/+/, '');
-  const lines = rulesText.replace(/\r\n/g, '\n').split('\n');
-  const evaluations: GitignoreRuleEval[] = [];
-  let ignored = false;
-  let winningRule: GitignoreRuleEval | null = null;
+  const rules = compileGitignoreRules(rulesText);
+  const evaluations = rules.map((r) => r.ev);
+  const trimmedTarget = targetPath.trim().replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
+  const targetIsDir = trimmedTarget.endsWith('/');
+  const parts = trimmedTarget.split('/').filter(Boolean);
+  if (parts.length === 0) return { ignored: false, winningRule: null, evaluations };
 
-  lines.forEach((raw, idx) => {
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed.startsWith('#')) return;
-    const negated = trimmed.startsWith('!');
-    const pattern = (negated ? trimmed.slice(1) : trimmed).replace(/^\/+/, '');
-    const dirOnly = pattern.endsWith('/');
-    const cleanPat = dirOnly ? pattern.slice(0, -1) : pattern;
-    const escaped = cleanPat
-      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-      .replace(/\*\*/g, '::GLOBSTAR::')
-      .replace(/\*/g, '[^/]*')
-      .replace(/::GLOBSTAR::/g, '.*');
-    const regex = dirOnly
-      ? new RegExp(`(?:^|/)${escaped}(?:/|$)`)
-      : pattern.includes('/')
-        ? new RegExp(`^${escaped}(?:/.*)?$`)
-        : new RegExp(`(?:^|/)${escaped}(?:/.*)?$`);
+  const candidates = parts.map((_, i) => ({
+    path: parts.slice(0, i + 1).join('/'),
+    isDir: i < parts.length - 1 || targetIsDir,
+  }));
+  for (const rule of rules) {
+    rule.ev.matched = candidates.some((c) => ruleMatches(rule, c.path, c.isDir));
+  }
 
-    const matched = Boolean(normalizedTarget) && regex.test(normalizedTarget);
-    const ev: GitignoreRuleEval = { lineNumber: idx + 1, rule: trimmed, negated, matched };
-    evaluations.push(ev);
-    if (matched) {
-      ignored = !negated;
-      winningRule = ev;
+  const lastMatch = (path: string, isDir: boolean) => {
+    for (let i = rules.length - 1; i >= 0; i--) {
+      if (ruleMatches(rules[i], path, isDir)) return rules[i];
     }
-  });
+    return null;
+  };
 
-  return { ignored, winningRule, evaluations };
+  for (const parent of candidates.slice(0, -1)) {
+    const decisive = lastMatch(parent.path, true);
+    if (decisive && !decisive.ev.negated) {
+      return { ignored: true, winningRule: decisive.ev, evaluations };
+    }
+  }
+  const target = candidates[candidates.length - 1];
+  const decisive = lastMatch(target.path, target.isDir);
+  return {
+    ignored: decisive ? !decisive.ev.negated : false,
+    winningRule: decisive ? decisive.ev : null,
+    evaluations,
+  };
 }
 
 export function generateZodFromJson(value: unknown, rootName = 'ApiResponse'): string {
