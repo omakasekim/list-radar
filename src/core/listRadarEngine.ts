@@ -164,6 +164,36 @@ export const AWESOME_CATALOG: AwesomeItem[] = [
   },
 ];
 
+export type WorkbenchMode = 'overlay' | 'sandbox' | 'compose';
+
+export interface ShareState {
+  mode: WorkbenchMode;
+  overlay: boolean;
+  apiId: string;
+}
+
+const WORKBENCH_MODES: readonly WorkbenchMode[] = ['overlay', 'sandbox', 'compose'];
+
+/**
+ * Validates state decoded from a `#state=` share link. The hash is untrusted input:
+ * unknown modes, ids of catalog items without an API endpoint, and wrongly typed
+ * values are dropped so the app falls back to its defaults instead of rendering
+ * an empty workspace.
+ */
+export function sanitizeShareState(raw: unknown): Partial<ShareState> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const r = raw as Record<string, unknown>;
+  const out: Partial<ShareState> = {};
+  if (typeof r.mode === 'string' && (WORKBENCH_MODES as readonly string[]).includes(r.mode)) {
+    out.mode = r.mode as WorkbenchMode;
+  }
+  if (typeof r.overlay === 'boolean') out.overlay = r.overlay;
+  if (typeof r.apiId === 'string' && AWESOME_CATALOG.some((i) => i.id === r.apiId && i.apiEndpoint)) {
+    out.apiId = r.apiId;
+  }
+  return out;
+}
+
 export function generateDockerComposeYaml(selectedIds: string[]): string {
   const chosen = AWESOME_CATALOG.filter((i) => i.docker && selectedIds.includes(i.id));
   if (chosen.length === 0) return '# Select at least one self-hosted container to generate docker-compose.yml\n';

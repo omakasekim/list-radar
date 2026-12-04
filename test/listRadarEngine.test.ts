@@ -4,6 +4,7 @@ import {
   evaluateGitignorePath,
   generateDockerComposeYaml,
   generateZodFromJson,
+  sanitizeShareState,
 } from '../src/core/listRadarEngine.ts';
 
 describe('list-radar engine', () => {
@@ -74,5 +75,22 @@ describe('.gitignore matching agrees with git check-ignore', () => {
     const r = evaluateGitignorePath('node_modules/\n!node_modules/keep.js', 'node_modules/keep.js');
     expect(r.winningRule?.rule).toBe('node_modules/');
     expect(r.evaluations.map((e) => e.matched)).toEqual([true, true]);
+  });
+});
+
+describe('share-link state validation', () => {
+  it('keeps valid modes, overlay flags and API ids', () => {
+    expect(sanitizeShareState({ mode: 'sandbox', overlay: false, apiId: 'open-meteo' })).toEqual({
+      mode: 'sandbox',
+      overlay: false,
+      apiId: 'open-meteo',
+    });
+  });
+
+  it('drops unknown modes, non-API ids and wrong types so the app falls back to defaults', () => {
+    expect(sanitizeShareState({ mode: 'bogus', overlay: 'yes', apiId: 'nope' })).toEqual({});
+    expect(sanitizeShareState({ apiId: 'traefik' })).toEqual({});
+    expect(sanitizeShareState(null)).toEqual({});
+    expect(sanitizeShareState('overlay')).toEqual({});
   });
 });
