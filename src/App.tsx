@@ -19,6 +19,7 @@ import {
   evaluateGitignorePath,
   generateDockerComposeYaml,
   generateZodFromJson,
+  sanitizeShareState,
   type AwesomeItem,
 } from './core/listRadarEngine.ts';
 import { decodeHashState, WorkbenchShell } from './components/WorkbenchShell.tsx';
@@ -36,7 +37,7 @@ function StarSparkline({ pts, alive }: { pts: number[]; alive: boolean }) {
 }
 
 export function App() {
-  const initial = useMemo(() => decodeHashState<{ mode?: Mode; overlay?: boolean; apiId?: string }>(), []);
+  const initial = useMemo(() => sanitizeShareState(decodeHashState<Record<string, unknown>>()), []);
   const [mode, setMode] = useState<Mode>(initial?.mode ?? 'overlay');
   const [overlayOn, setOverlayOn] = useState<boolean>(initial?.overlay ?? true);
   const [search, setSearch] = useState('');
@@ -46,7 +47,9 @@ export function App() {
   // Mode 2: API Sandbox
   const apiItems = useMemo(() => AWESOME_CATALOG.filter((i) => i.apiEndpoint), []);
   const [selectedApiId, setSelectedApiId] = useState<string>(initial?.apiId ?? apiItems[0].id);
-  const [reqUrl, setReqUrl] = useState<string>(apiItems[0].apiEndpoint ?? '');
+  const [reqUrl, setReqUrl] = useState<string>(
+    (apiItems.find((i) => i.id === selectedApiId) ?? apiItems[0]).apiEndpoint ?? '',
+  );
   const [reqHeaders, setReqHeaders] = useState<string>('Accept: application/json');
   const [liveFetchEnabled, setLiveFetchEnabled] = useState(false);
   const [apiResp, setApiResp] = useState<{ status: number; ms: number; body: unknown; live: boolean }>({
