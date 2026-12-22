@@ -242,18 +242,25 @@ interface CompiledGitignoreRule {
   ev: GitignoreRuleEval;
   dirOnly: boolean;
   anchored: boolean;
-  regex: RegExp;
+  /** null: the pattern can never match (e.g. an invalid range such as "[z-a]"). */
+  tokens: GlobToken[] | null;
 }
 
-const escapeRegexChar = (c: string) => c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+type GlobToken =
+  | { t: 'lit'; c: string }
+  | { t: 'any' } // "?"
+  | { t: 'class'; re: RegExp } // "[...]", tested against one character
+  | { t: 'star' } // "*": any run without "/"
+  | { t: 'dirs' } // "**/": zero or more whole directories
+  | { t: 'rest' }; // trailing "/**" or a lone "**": everything
 
-/** Translates one gitignore glob (without `!` prefix and trailing `/`) into a RegExp source. */
-function gitignoreGlobToRegexSource(glob: string): string {
-  let out = '';
+/** Parses one gitignore glob (without `!` prefix and trailing `/`); null if it can never match. */
+function parseGlob(glob: string): GlobToken[] | null {
+  const out: GlobToken[] = [];
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
     if (c === '\\' && i + 1 < glob.length) {
-      out += escapeRegexChar(glob[++i]);
+      out.push({ t: 'lit', c: glob[++i] });
     } else if (c === '*') {
       let j = i;
       while (glob[j] === '*') j++;
@@ -261,35 +268,98 @@ function gitignoreGlobToRegexSource(glob: string): string {
       const segmentEnd = j === glob.length || glob[j] === '/';
       if (j - i >= 2 && segmentStart && segmentEnd) {
         if (j === glob.length) {
-          out += '.*'; // trailing "/**" (or a lone "**"): everything inside
+          out.push({ t: 'rest' });
           i = j - 1;
         } else {
-          out += '(?:.*/)?'; // "**/": zero or more directories
+          out.push({ t: 'dirs' });
           i = j; // also consumes the following "/"
         }
       } else {
-        out += '[^/]*'; // "*" (other runs of asterisks behave like a single "*")
+        out.push({ t: 'star' }); // other runs of asterisks behave like a single "*"
         i = j - 1;
       }
     } else if (c === '?') {
-      out += '[^/]';
+      out.push({ t: 'any' });
     } else if (c === '[') {
       const close = glob.indexOf(']', i + 2);
       if (close === -1) {
-        out += '\\[';
+        out.push({ t: 'lit', c: '[' });
         continue;
       }
       let body = glob.slice(i + 1, close);
       const negate = body[0] === '!' || body[0] === '^';
       if (negate) body = body.slice(1);
       body = body.replace(/[\\\]]/g, '\\$&');
-      out += negate ? `[^/${body}]` : `[${body}]`;
+      try {
+        out.push({ t: 'class', re: new RegExp(negate ? `^[^/${body}]$` : `^[${body}]$`) });
+      } catch {
+        return null; // e.g. an out-of-order range such as "[z-a]" while typing
+      }
       i = close;
     } else {
-      out += escapeRegexChar(c);
+      out.push({ t: 'lit', c });
     }
   }
   return out;
+}
+
+/**
+ * Runs a parsed glob over `subject` as an NFA (the set of live token positions per character),
+ * so the cost is O(pattern x subject) for any pattern. The backtracking RegExp translation it
+ * replaces took seconds on patterns such as "*a*a*a*a*a*a*a*a*b".
+ */
+function matchTokens(tokens: GlobToken[], subject: string): boolean {
+  const n = tokens.length;
+  // State k < n: about to match tokens[k]; state n: matched; state n + 1 + k: inside the "**/" at k.
+  let cur = new Uint8Array(2 * n + 1);
+  let next = new Uint8Array(2 * n + 1);
+  const closeOver = (set: Uint8Array) => {
+    for (let k = 0; k < n; k++) {
+      const tk = tokens[k].t;
+      if (set[k] && (tk === 'star' || tk === 'dirs' || tk === 'rest')) set[k + 1] = 1;
+    }
+  };
+  cur[0] = 1;
+  closeOver(cur);
+  for (let i = 0; i < subject.length; i++) {
+    const ch = subject[i];
+    next.fill(0);
+    let alive = false;
+    for (let k = 0; k < n; k++) {
+      const tok = tokens[k];
+      if (cur[k]) {
+        if (tok.t === 'lit') {
+          if (ch === tok.c) next[k + 1] = 1;
+        } else if (tok.t === 'any') {
+          if (ch !== '/') next[k + 1] = 1;
+        } else if (tok.t === 'class') {
+          if (tok.re.test(ch)) next[k + 1] = 1;
+        } else if (tok.t === 'star') {
+          if (ch !== '/') next[k] = 1;
+        } else if (tok.t === 'rest') {
+          next[k] = 1;
+        } else {
+          next[n + 1 + k] = 1;
+          if (ch === '/') next[k + 1] = 1;
+        }
+      }
+      if (tok.t === 'dirs' && cur[n + 1 + k]) {
+        next[n + 1 + k] = 1;
+        if (ch === '/') next[k + 1] = 1;
+      }
+    }
+    for (let k = 0; k < next.length && !alive; k++) alive = next[k] === 1;
+    if (!alive) return false;
+    closeOver(next);
+    [cur, next] = [next, cur];
+  }
+  return cur[n] === 1;
+}
+
+/** Whether a gitignore glob (without `!` prefix and trailing `/`) matches the whole subject. */
+export function globMatches(glob: string, subject: string): boolean {
+  const tokens = parseGlob(glob);
+  return tokens !== null && matchTokens(tokens, subject);
 }
 
 function compileGitignoreRules(rulesText: string): CompiledGitignoreRule[] {
@@ -309,18 +379,12 @@ function compileGitignoreRules(rulesText: string): CompiledGitignoreRule[] {
       const anchored = pattern.includes('/');
       pattern = pattern.replace(/^\/+/, '');
       if (!pattern) return;
-      let regex: RegExp;
-      try {
-        regex = new RegExp(`^${gitignoreGlobToRegexSource(pattern)}$`);
-      } catch {
-        // e.g. an out-of-order range such as "[z-a]" while typing: it can never match.
-        regex = /(?!)/;
-      }
+      const tokens = parseGlob(pattern);
       rules.push({
         ev: { lineNumber: idx + 1, rule: line, negated, matched: false },
         dirOnly,
         anchored,
-        regex,
+        tokens,
       });
     });
   return rules;
@@ -329,7 +393,7 @@ function compileGitignoreRules(rulesText: string): CompiledGitignoreRule[] {
 function ruleMatches(rule: CompiledGitignoreRule, path: string, isDir: boolean): boolean {
   if (rule.dirOnly && !isDir) return false;
   const subject = rule.anchored ? path : path.slice(path.lastIndexOf('/') + 1);
-  return rule.regex.test(subject);
+  return rule.tokens !== null && matchTokens(rule.tokens, subject);
 }
 
 /**
@@ -377,6 +441,36 @@ export function evaluateGitignorePath(rulesText: string, targetPath: string): {
     winningRule: decisive ? decisive.ev : null,
     evaluations,
   };
+}
+
+/** Parses "Name: value" lines from the sandbox header box; blank and malformed lines are skipped. */
+export function parseHeaderLines(text: string): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  for (const line of text.split(/\r?\n/)) {
+    const idx = line.indexOf(':');
+    if (idx <= 0) continue;
+    const name = line.slice(0, idx).trim();
+    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) continue;
+    out.push([name, line.slice(idx + 1).trim()]);
+  }
+  return out;
+}
+
+const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** A copy-pasteable curl command; every header and the URL are single-quoted for the shell. */
+export function buildCurlSnippet(url: string, headerText: string): string {
+  const headers = parseHeaderLines(headerText).map(([k, v]) => `-H ${shellQuote(`${k}: ${v}`)} `);
+  return `curl -sS ${headers.join('')}${shellQuote(url)} | jq`;
+}
+
+/** A fetch() snippet with the URL and headers as JSON string literals. */
+export function buildFetchSnippet(url: string, headerText: string): string {
+  const headers = parseHeaderLines(headerText);
+  const headerBody = headers.length
+    ? `{\n${headers.map(([k, v]) => `    ${JSON.stringify(k)}: ${JSON.stringify(v)},`).join('\n')}\n  }`
+    : '{}';
+  return `const res = await fetch(${JSON.stringify(url)}, {\n  headers: ${headerBody}\n});\nconst data = await res.json();`;
 }
 
 export function generateZodFromJson(value: unknown, rootName = 'ApiResponse'): string {

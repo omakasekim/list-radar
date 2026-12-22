@@ -16,9 +16,12 @@ import {
 import {
   AWESOME_CATALOG,
   DEFAULT_GITIGNORE_RULES,
+  buildCurlSnippet,
+  buildFetchSnippet,
   evaluateGitignorePath,
   generateDockerComposeYaml,
   generateZodFromJson,
+  parseHeaderLines,
   sanitizeShareState,
   type AwesomeItem,
 } from './core/listRadarEngine.ts';
@@ -91,7 +94,7 @@ export function App() {
     const t0 = performance.now();
     if (liveFetchEnabled && reqUrl.startsWith('https://')) {
       try {
-        const r = await fetch(reqUrl);
+        const r = await fetch(reqUrl, { headers: parseHeaderLines(reqHeaders) });
         const body = await r.json();
         setApiResp({ status: r.status, ms: Math.round(performance.now() - t0), body, live: true });
         return;
@@ -111,8 +114,8 @@ export function App() {
 
   const generatedSnippet = useMemo(() => {
     if (codeTab === 'zod') return generateZodFromJson(apiResp.body, 'EndpointResponse');
-    if (codeTab === 'fetch') return `const res = await fetch("${reqUrl}", {\n  headers: { "Accept": "application/json" }\n});\nconst data = await res.json();`;
-    return `curl -sS -H "${reqHeaders.split('\n')[0] || 'Accept: application/json'}" "${reqUrl}" | jq`;
+    if (codeTab === 'fetch') return buildFetchSnippet(reqUrl, reqHeaders);
+    return buildCurlSnippet(reqUrl, reqHeaders);
   }, [codeTab, apiResp.body, reqUrl, reqHeaders]);
 
   const buildStackSvg = () => {
