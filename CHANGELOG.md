@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.1 - 2026-12-24
 
 ### Fixed
 - `.gitignore` tester: answers differed from git for named classes (`[[:alpha:]]`), `]` as the first class member, escapes inside classes, unterminated classes, trailing backslashes and tabs, repeated slashes, and `?` on non-ASCII characters (109 of 3,000 random cases; now 0). A line of 100,000 spaces froze the page for 10 s.

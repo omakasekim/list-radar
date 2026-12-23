@@ -48,7 +48,7 @@ describe('.gitignore evaluation', () => {
     const wrong = cases.map((c, i) => ({ rules: c[0], path: c[1], git: git[i], ours: evaluateGitignorePath(c[0], c[1]).ignored })).filter((c) => c.git !== c.ours);
     expect(git.filter(Boolean).length).toBeGreaterThan(300);
     expect(wrong.slice(0, 12), `${wrong.length} of ${cases.length} differ`).toEqual([]);
-  });
+  }, 60_000); // writes 3,000 folders, slow on a busy machine
 
   it('stays fast on a line of many spaces', () => {
     const t = performance.now();

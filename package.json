@@ -1,6 +1,6 @@
 {
   "name": "list-radar",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": false,
   "type": "module",
   "description": "GitHub Awesome-list overlay, live inline API sandbox, docker-compose network composer, and .gitignore rule-precedence studio",
