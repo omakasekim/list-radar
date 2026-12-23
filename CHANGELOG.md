@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- `.gitignore` tester: answers differed from git for named classes (`[[:alpha:]]`), `]` as the first class member, escapes inside classes, unterminated classes, trailing backslashes and tabs, repeated slashes, and `?` on non-ASCII characters (109 of 3,000 random cases; now 0). A line of 100,000 spaces froze the page for 10 s.
+- API sandbox: status, latency and the DNS/TTFB/body split were invented for samples, and the split also for live requests. Samples are now marked as such, and live requests show measured times. A non-JSON answer keeps its real HTTP status, and an `http://` URL gives an error instead of a sample.
+- Compose: Postgres had no password and would not start, Grafana kept its default password, the Grafana image tag did not exist, Immich came without its database settings and Redis, and Postgres was published on all interfaces.
+- Zod schemas were inferred from the first array element only and could reject the sample itself.
+- `curl` snippet: URLs with `[]` or `{}` failed, and a URL starting with `-` was taken as an option.
+- Extension: the badge counted links instead of repositories (topics and sponsors too), appeared on every GitHub page, and did not follow GitHub's in-page navigation.
+- Ctrl+R and Cmd+1 triggered the app's own shortcuts; Share and PNG export reported success even when they failed.
+
+### Changed
+- The list view and its Markdown report say that the figures are sample data.
+- The extension asks only for the `storage` permission; `activeTab` and the extra host permission were not needed.
+
 ## 1.1.0 - 2026-12-22
 
 ### Fixed

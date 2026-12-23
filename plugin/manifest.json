@@ -4,11 +4,7 @@
   "version": "1.1.0",
   "description": "GitHub Awesome-list overlay, live inline API sandbox, docker-compose network composer, and .gitignore rule-precedence studio",
   "permissions": [
-    "storage",
-    "activeTab"
-  ],
-  "host_permissions": [
-    "https://github.com/*"
+    "storage"
   ],
   "action": {
     "default_popup": "popup.html",

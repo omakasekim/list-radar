@@ -1,13 +1,13 @@
 ---
 name: list-radar
 description: >
-  GitHub List Intelligence Chrome MV3 overlay, inline API sandbox with live Zod/fetch/curl codegen, and visual docker-compose + .gitignore precedence studio.
+  GitHub List Intelligence Chrome MV3 overlay, inline API sandbox with Zod/fetch/curl codegen, and visual docker-compose + .gitignore precedence studio.
 license: MIT
 ---
 
 # list-radar
 
-Overlays live GitHub star velocity, dead-link detection, and stack tags on awesome-lists; includes a latency-waterfall API sandbox and interactive compose/.gitignore visualizer.
+Counts the repositories an awesome-list README links to (Chrome extension); includes an API sandbox with optional live requests, a docker-compose composer and a git-exact .gitignore tester. The list cards in the web workbench are sample data.
 
 - **Live Interactive Workbench:** https://omakasekim.github.io/list-radar/
 - **Repository:** https://github.com/omakasekim/list-radar

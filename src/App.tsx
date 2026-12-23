@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -21,9 +21,11 @@ import {
   evaluateGitignorePath,
   generateDockerComposeYaml,
   generateZodFromJson,
-  parseHeaderLines,
+  resolveStack,
+  runLiveRequest,
   sanitizeShareState,
   type AwesomeItem,
+  type LiveResponse,
 } from './core/listRadarEngine.ts';
 import { decodeHashState, WorkbenchShell } from './components/WorkbenchShell.tsx';
 
@@ -55,12 +57,9 @@ export function App() {
   );
   const [reqHeaders, setReqHeaders] = useState<string>('Accept: application/json');
   const [liveFetchEnabled, setLiveFetchEnabled] = useState(false);
-  const [apiResp, setApiResp] = useState<{ status: number; ms: number; body: unknown; live: boolean }>({
-    status: 200,
-    ms: 48,
-    body: apiItems[0].mockResponse,
-    live: false,
-  });
+  /** Null: the built-in sample of the selected API is shown and nothing was sent. */
+  const [liveResp, setLiveResp] = useState<LiveResponse | 'pending' | null>(null);
+  const lastRequest = useRef(0);
   const [codeTab, setCodeTab] = useState<'zod' | 'fetch' | 'curl'>('zod');
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -83,47 +82,47 @@ export function App() {
   const composeYaml = useMemo(() => generateDockerComposeYaml(selectedDockerIds), [selectedDockerIds]);
   const gitignoreEval = useMemo(() => evaluateGitignorePath(gitignoreRules, testPath), [gitignoreRules, testPath]);
 
+  const showSample = () => {
+    lastRequest.current++;
+    setLiveResp(null);
+  };
+
   const selectApi = (item: AwesomeItem) => {
     setSelectedApiId(item.id);
     setReqUrl(item.apiEndpoint ?? '');
-    setApiResp({ status: item.alive ? 200 : 410, ms: item.alive ? 54 : 18, body: item.mockResponse ?? {}, live: false });
+    showSample();
     setMode('sandbox');
   };
 
   const runApiRequest = async () => {
-    const t0 = performance.now();
-    if (liveFetchEnabled && reqUrl.startsWith('https://')) {
-      try {
-        const r = await fetch(reqUrl, { headers: parseHeaderLines(reqHeaders) });
-        const body = await r.json();
-        setApiResp({ status: r.status, ms: Math.round(performance.now() - t0), body, live: true });
-        return;
-      } catch (err) {
-        setApiResp({ status: 0, ms: Math.round(performance.now() - t0), body: { corsOrNetworkFallback: String(err) }, live: true });
-        return;
-      }
+    if (!liveFetchEnabled) {
+      showSample();
+      return;
     }
-    const found = apiItems.find((a) => a.id === selectedApiId);
-    setApiResp({
-      status: found?.alive ? 200 : 410,
-      ms: Math.round(28 + Math.random() * 64),
-      body: found?.mockResponse ?? { ok: true, url: reqUrl },
-      live: false,
-    });
+    const request = ++lastRequest.current;
+    setLiveResp('pending');
+    const result = await runLiveRequest(reqUrl, reqHeaders);
+    if (request === lastRequest.current) setLiveResp(result);
   };
 
+  // The samples belong to the catalog URLs; an edited URL has none.
+  const sample = apiItems.find((a) => a.id === selectedApiId && a.apiEndpoint === reqUrl)?.mockResponse;
+  const live = liveResp === 'pending' ? null : liveResp;
+  const respBody = live ? live.body : liveResp === null ? sample : undefined;
+  const hasJson = respBody !== undefined && !live?.error;
+
   const generatedSnippet = useMemo(() => {
-    if (codeTab === 'zod') return generateZodFromJson(apiResp.body, 'EndpointResponse');
+    if (codeTab === 'zod') return hasJson ? generateZodFromJson(respBody, 'EndpointResponse') : '// A schema needs a JSON response: send a live request first.';
     if (codeTab === 'fetch') return buildFetchSnippet(reqUrl, reqHeaders);
     return buildCurlSnippet(reqUrl, reqHeaders);
-  }, [codeTab, apiResp.body, reqUrl, reqHeaders]);
+  }, [codeTab, hasJson, respBody, reqUrl, reqHeaders]);
 
   const buildStackSvg = () => {
-    const chosen = dockerItems.filter((d) => selectedDockerIds.includes(d.id));
+    const chosen = resolveStack(selectedDockerIds);
     const boxes = chosen
       .map((item, i) => {
         const x = 60 + i * 210;
-        return `<g transform="translate(${x},90)"><line x1="85" y1="-42" x2="85" y2="0" stroke="#22d3ee" stroke-width="2" /><rect width="170" height="86" rx="10" fill="#0F172A" stroke="#22d3ee" stroke-width="1.8" /><text x="12" y="26" fill="#f8fafc" font-family="monospace" font-size="12" font-weight="700">${item.docker!.service}</text><text x="12" y="48" fill="#94a3b8" font-family="monospace" font-size="10">${item.docker!.port}</text><text x="12" y="68" fill="#34d399" font-family="monospace" font-size="9">${item.docker!.image.slice(0, 24)}</text></g>`;
+        return `<g transform="translate(${x},90)"><line x1="85" y1="-42" x2="85" y2="0" stroke="#22d3ee" stroke-width="2" /><rect width="170" height="86" rx="10" fill="#0F172A" stroke="#22d3ee" stroke-width="1.8" /><text x="12" y="26" fill="#f8fafc" font-family="monospace" font-size="12" font-weight="700">${item.service}</text><text x="12" y="48" fill="#94a3b8" font-family="monospace" font-size="10">${item.port ?? 'internal only'}</text><text x="12" y="68" fill="#34d399" font-family="monospace" font-size="9">${item.image.slice(0, 24)}</text></g>`;
       })
       .join('');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(720, chosen.length * 220 + 80)}" height="230"><rect width="100%" height="100%" fill="#070B14" /><rect x="60" y="20" width="600" height="28" rx="8" fill="#0F172A" stroke="#38bdf8" /><text x="360" y="39" text-anchor="middle" fill="#7dd3fc" font-family="monospace" font-size="12" font-weight="700">bridge network: aether_stack</text>${boxes}</svg>`;
@@ -132,7 +131,7 @@ export function App() {
   return (
     <WorkbenchShell
       name="list-radar"
-      subtitle="GitHub Awesome-List Overlay · Live API Sandbox · Compose & .gitignore Studio"
+      subtitle="Awesome-List Overlay · API Sandbox · Compose & .gitignore Studio"
       badge="CHROME MV3 + WEB"
       accentHex="#22d3ee"
       icon={<Radar className="h-4 w-4" />}
@@ -152,7 +151,7 @@ export function App() {
         filenameBase: `list-radar-${mode}`,
         svg: buildStackSvg,
         markdown: () =>
-          `# list-radar Audit Report\n\n| Project | List | Stars | License | Status |\n| :--- | :--- | ---: | :--- | :---: |\n` +
+          `# list-radar sample catalog\n\nBuilt-in example data, not live GitHub figures.\n\n| Project | List | Stars | License | Status |\n| :--- | :--- | ---: | :--- | :---: |\n` +
           filteredCatalog.map((i) => `| ${i.name} | \`${i.listSource}\` | ${i.stars.toLocaleString()} | ${i.license} | ${i.alive ? 'ALIVE' : 'DEAD'} |`).join('\n'),
         json: () => ({ filteredCatalog, selectedDockerIds, gitignoreEval }),
         codeLabel: 'Generated docker-compose.yml',
@@ -211,8 +210,8 @@ export function App() {
           <div className="flex-1 overflow-y-auto p-5">
             <div className="mx-auto max-w-5xl rounded-2xl border border-[#1E293B] bg-[#0F172A] shadow-2xl overflow-hidden">
               <div className="flex items-center justify-between border-b border-[#1E293B] bg-[#0B1221] px-5 py-3 font-mono text-xs text-slate-400">
-                <span>github.com / sindresorhus / awesome — README.md</span>
-                <span className="text-cyan-300">{filteredCatalog.length} entries indexed</span>
+                <span>Example of an annotated awesome list — built-in sample data, not live GitHub figures</span>
+                <span className="text-cyan-300">{filteredCatalog.length} entries</span>
               </div>
               <div className="divide-y divide-[#1E293B]">
                 {filteredCatalog.map((item) => (
@@ -358,29 +357,40 @@ export function App() {
 
           <section className="flex flex-col space-y-4 overflow-y-auto bg-[#0F172A] p-5">
             <div className="rounded-xl border border-[#1E293B] bg-[#070B14] p-4">
-              <div className="flex items-center justify-between font-mono text-xs">
-                <span className={`rounded px-2 py-0.5 font-bold ${apiResp.status >= 200 && apiResp.status < 300 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
-                  HTTP {apiResp.status} ({apiResp.live ? 'LIVE' : 'SIMULATED'})
-                </span>
-                <span className="text-cyan-300">Latency: {apiResp.ms}ms</span>
+              <div data-testid="api-status" className="flex items-center justify-between font-mono text-xs">
+                {live ? (
+                  <>
+                    <span className={`rounded px-2 py-0.5 font-bold ${live.status !== null && live.status < 400 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
+                      {live.status === null ? 'NO RESPONSE' : `HTTP ${live.status} (LIVE)`}
+                    </span>
+                    {live.headersMs !== null && <span className="text-cyan-300">Latency: {live.headersMs + live.bodyMs!}ms</span>}
+                  </>
+                ) : (
+                  <span className="rounded bg-slate-800 px-2 py-0.5 font-bold text-slate-300">
+                    {liveResp === 'pending' ? 'WAITING FOR RESPONSE' : sample ? 'BUILT-IN SAMPLE, NOTHING WAS SENT' : 'NO SAMPLE FOR THIS URL: TURN ON LIVE FETCH'}
+                  </span>
+                )}
               </div>
-              <div className="mt-3 flex h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-                <div className="bg-sky-400" style={{ width: '20%' }} title="DNS + TLS" />
-                <div className="bg-cyan-400" style={{ width: '58%' }} title="TTFB" />
-                <div className="bg-emerald-400" style={{ width: '22%' }} title="Payload Download" />
-              </div>
-              <div className="mt-1.5 flex justify-between font-mono text-[10px] text-slate-500">
-                <span>DNS/TLS {Math.round(apiResp.ms * 0.2)}ms</span>
-                <span>TTFB {Math.round(apiResp.ms * 0.58)}ms</span>
-                <span>Body {Math.round(apiResp.ms * 0.22)}ms</span>
-              </div>
+              {live && live.headersMs !== null && (
+                <>
+                  <div className="mt-3 flex h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div className="bg-cyan-400" style={{ flexGrow: live.headersMs || 1 }} />
+                    <div className="bg-emerald-400" style={{ flexGrow: live.bodyMs! }} />
+                  </div>
+                  <div className="mt-1.5 flex justify-between font-mono text-[10px] text-slate-500">
+                    <span>until headers {live.headersMs}ms</span>
+                    <span>body {live.bodyMs}ms</span>
+                  </div>
+                </>
+              )}
+              {live?.error && <p role="alert" className="mt-2 text-xs text-rose-300">{live.error}</p>}
             </div>
 
             <div className="flex-1 rounded-xl border border-[#1E293B] bg-[#070B14] p-4 overflow-auto">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
                 <Code2 className="h-3.5 w-3.5 text-cyan-400" /> Formatted JSON Response Tree
               </div>
-              <pre className="font-mono text-xs leading-5 text-sky-100">{JSON.stringify(apiResp.body, null, 2)}</pre>
+              <pre className="font-mono text-xs leading-5 text-sky-100">{typeof respBody === 'string' ? respBody : respBody === undefined || (live && live.status === null) ? '' : JSON.stringify(respBody, null, 2)}</pre>
             </div>
           </section>
         </div>
@@ -395,7 +405,7 @@ export function App() {
               <h2 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-300">
                 <Container className="h-4 w-4" /> Self-Hosted Stack Composer (`docker-compose.yml`)
               </h2>
-              <span className="font-mono text-xs text-slate-400">{selectedDockerIds.length} containers wired</span>
+              <span className="font-mono text-xs text-slate-400">{resolveStack(selectedDockerIds).length} containers wired</span>
             </div>
 
             <div className="grid gap-2 sm:grid-cols-2">
@@ -445,7 +455,7 @@ export function App() {
                   gitignoreEval.ignored ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'
                 }`}
               >
-                {gitignoreEval.ignored ? 'IGNORED BY GIT' : 'TRACKED BY GIT'}
+                {gitignoreEval.ignored ? 'IGNORED BY GIT' : 'NOT IGNORED'}
               </span>
             </div>
 
@@ -503,7 +513,7 @@ export function App() {
               })}
               {!gitignoreEval.winningRule && (
                 <div className="flex items-center gap-2 text-xs text-emerald-400 pt-1">
-                  <AlertTriangle className="h-3.5 w-3.5" /> No rule matched — file will be tracked by Git.
+                  <AlertTriangle className="h-3.5 w-3.5" /> No rule matched, so git does not ignore this path.
                 </div>
               )}
             </div>

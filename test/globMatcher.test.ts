@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { globMatches } from '../src/core/listRadarEngine';
 
 // Reference: the regex translation used up to 1.0.x (backtracking, so only fed short inputs here).
+// It treats a stray "[" and a trailing "\\" differently from git, so those are not generated here;
+// gitOracle.test.ts covers them by asking git itself.
 const escapeRegexChar = (c: string) => c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
 /** Translates one gitignore glob (without `!` prefix and trailing `/`) into a RegExp source. */
@@ -67,7 +69,7 @@ function rng(seed: number) {
   };
 }
 
-const GLOB_PARTS = ['a', 'b', '.', '/', '*', '**', '**/', '/**', '?', '[ab]', '[!a]', '[^/]', '[a-c]', '[z-a]', '\\*', '\\', '[', ']', '-', 'x'];
+const GLOB_PARTS = ['a', 'b', '.', '/', '*', '**', '**/', '/**', '?', '[ab]', '[!a]', '[^/]', '[a-c]', '[z-a]', '\\*', '-', 'x'];
 const SUBJECT_CHARS = ['a', 'b', 'c', '.', '/', '*', '[', ']', 'x', '-', '\\'];
 
 describe('gitignore glob matcher', () => {
