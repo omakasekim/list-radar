@@ -175,7 +175,15 @@ export interface ShareState {
   mode: WorkbenchMode;
   overlay: boolean;
   apiId: string;
+  /** Ids of the selected self-hosted containers. */
+  docker: string[];
+  /** .gitignore text and the path tested against it. */
+  rules: string;
+  testPath: string;
 }
+
+/** Longest texts that a share link carries; longer ones are left out of the link. */
+const MAX_SHARED = { rules: 8000, testPath: 1000 } as const;
 
 const WORKBENCH_MODES: readonly WorkbenchMode[] = ['overlay', 'sandbox', 'compose'];
 
@@ -195,6 +203,18 @@ export function sanitizeShareState(raw: unknown): Partial<ShareState> {
   if (typeof r.overlay === 'boolean') out.overlay = r.overlay;
   if (typeof r.apiId === 'string' && AWESOME_CATALOG.some((i) => i.id === r.apiId && i.apiEndpoint)) {
     out.apiId = r.apiId;
+  }
+  return { ...out, ...shareableCompose(r) };
+}
+
+/** The part of a share link that belongs to the compose and .gitignore view, without anything unusable. */
+export function shareableCompose(r: Record<string, unknown>): Partial<Pick<ShareState, 'docker' | 'rules' | 'testPath'>> {
+  const out: Partial<ShareState> = {};
+  const wanted = r.docker;
+  if (Array.isArray(wanted)) out.docker = AWESOME_CATALOG.filter((i) => i.docker && wanted.includes(i.id)).map((i) => i.id);
+  for (const key of ['rules', 'testPath'] as const) {
+    const text = r[key];
+    if (typeof text === 'string' && text.length <= MAX_SHARED[key]) out[key] = text;
   }
   return out;
 }
@@ -235,6 +255,21 @@ export function generateDockerComposeYaml(selectedIds: string[]): string {
     '    driver: bridge',
     ...(volumes.length ? ['', 'volumes:', ...volumes.map((v) => `  ${v}:`)] : []),
   ].join('\n') + '\n';
+}
+
+/** The network picture: every container of the stack hangs on the bar of the shared network. */
+export function renderStackSvg(selectedIds: string[]): string {
+  const BOX = { width: 170, step: 210, left: 60 } as const;
+  const IMAGE_CHARS = 26; // what fits into a box
+  const chosen = resolveStack(selectedIds);
+  const bar = Math.max(600, (chosen.length - 1) * BOX.step + BOX.width);
+  const boxes = chosen
+    .map((item, i) => {
+      const image = item.image.length > IMAGE_CHARS ? `${item.image.slice(0, IMAGE_CHARS - 1)}…` : item.image;
+      return `<g transform="translate(${BOX.left + i * BOX.step},90)"><line x1="85" y1="-42" x2="85" y2="0" stroke="#22d3ee" stroke-width="2" /><rect width="${BOX.width}" height="86" rx="10" fill="#0F172A" stroke="#22d3ee" stroke-width="1.8" /><text x="12" y="26" fill="#f8fafc" font-family="monospace" font-size="12" font-weight="700">${item.service}</text><text x="12" y="48" fill="#94a3b8" font-family="monospace" font-size="10">${item.port ?? 'internal only'}</text><text x="12" y="68" fill="#34d399" font-family="monospace" font-size="9">${image}</text></g>`;
+    })
+    .join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${bar + 2 * BOX.left}" height="230"><rect width="100%" height="100%" fill="#070B14" /><rect x="${BOX.left}" y="20" width="${bar}" height="28" rx="8" fill="#0F172A" stroke="#38bdf8" /><text x="${BOX.left + bar / 2}" y="39" text-anchor="middle" fill="#7dd3fc" font-family="monospace" font-size="12" font-weight="700">bridge network: aether_stack</text>${boxes}</svg>`;
 }
 
 export interface GitignoreRuleEval {
@@ -542,22 +577,40 @@ export interface LiveResponse {
   error: string | null;
 }
 
+/** Deepest JSON that the page draws and turns into a schema; both walk it recursively. */
+const MAX_DEPTH = 200;
+
+function nestsDeeperThan(value: unknown, limit: number): boolean {
+  let level = [value];
+  for (let depth = 0; level.length > 0; depth++) {
+    if (depth > limit) return true;
+    const next: unknown[] = [];
+    for (const v of level) if (typeof v === 'object' && v !== null) for (const inner of Object.values(v)) next.push(inner);
+    level = next;
+  }
+  return false;
+}
+
 /** Sends one GET request with the typed headers and reports what really came back. */
-export async function runLiveRequest(url: string, headerText: string, fetchFn: typeof fetch = fetch): Promise<LiveResponse> {
+export async function runLiveRequest(url: string, headerText: string, fetchFn: typeof fetch = fetch, timeoutMs = 30_000): Promise<LiveResponse> {
   const failed = (error: string): LiveResponse => ({ status: null, headersMs: null, bodyMs: null, body: null, error });
   if (!/^https:\/\//i.test(url)) return failed('Only https:// URLs can be requested.');
   try {
     const start = performance.now();
-    const res = await fetchFn(url, { headers: parseHeaderLines(headerText) });
+    const res = await fetchFn(url, { headers: parseHeaderLines(headerText), signal: AbortSignal.timeout(timeoutMs) });
     const atHeaders = performance.now();
     const text = await res.text();
     const timing = { status: res.status, headersMs: Math.round(atHeaders - start), bodyMs: Math.round(performance.now() - atHeaders) };
+    let body: unknown;
     try {
-      return { ...timing, body: JSON.parse(text), error: null };
+      body = JSON.parse(text);
     } catch {
       return { ...timing, body: text, error: 'The response is not JSON.' };
     }
+    if (nestsDeeperThan(body, MAX_DEPTH)) return { ...timing, body: text, error: `The JSON is nested more than ${MAX_DEPTH} levels deep, so it is shown as plain text.` };
+    return { ...timing, body, error: null };
   } catch (err) {
+    if ((err as Error).name === 'TimeoutError') return failed(`No complete response within ${timeoutMs / 1000} seconds.`);
     return failed(`No response: ${(err as Error).message}. The server may be down, or it does not allow requests from this page (CORS).`);
   }
 }

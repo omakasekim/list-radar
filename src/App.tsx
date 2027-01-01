@@ -21,7 +21,9 @@ import {
   evaluateGitignorePath,
   generateDockerComposeYaml,
   generateZodFromJson,
+  renderStackSvg,
   resolveStack,
+  shareableCompose,
   runLiveRequest,
   sanitizeShareState,
   type AwesomeItem,
@@ -65,9 +67,9 @@ export function App() {
 
   // Mode 3: Compose & .gitignore
   const dockerItems = useMemo(() => AWESOME_CATALOG.filter((i) => i.docker), []);
-  const [selectedDockerIds, setSelectedDockerIds] = useState<string[]>(['traefik', 'grafana', 'postgres']);
-  const [gitignoreRules, setGitignoreRules] = useState(DEFAULT_GITIGNORE_RULES);
-  const [testPath, setTestPath] = useState('.env.example');
+  const [selectedDockerIds, setSelectedDockerIds] = useState<string[]>(initial.docker ?? ['traefik', 'grafana', 'postgres']);
+  const [gitignoreRules, setGitignoreRules] = useState(initial.rules ?? DEFAULT_GITIGNORE_RULES);
+  const [testPath, setTestPath] = useState(initial.testPath ?? '.env.example');
 
   const filteredCatalog = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -117,16 +119,7 @@ export function App() {
     return buildCurlSnippet(reqUrl, reqHeaders);
   }, [codeTab, hasJson, respBody, reqUrl, reqHeaders]);
 
-  const buildStackSvg = () => {
-    const chosen = resolveStack(selectedDockerIds);
-    const boxes = chosen
-      .map((item, i) => {
-        const x = 60 + i * 210;
-        return `<g transform="translate(${x},90)"><line x1="85" y1="-42" x2="85" y2="0" stroke="#22d3ee" stroke-width="2" /><rect width="170" height="86" rx="10" fill="#0F172A" stroke="#22d3ee" stroke-width="1.8" /><text x="12" y="26" fill="#f8fafc" font-family="monospace" font-size="12" font-weight="700">${item.service}</text><text x="12" y="48" fill="#94a3b8" font-family="monospace" font-size="10">${item.port ?? 'internal only'}</text><text x="12" y="68" fill="#34d399" font-family="monospace" font-size="9">${item.image.slice(0, 24)}</text></g>`;
-      })
-      .join('');
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(720, chosen.length * 220 + 80)}" height="230"><rect width="100%" height="100%" fill="#070B14" /><rect x="60" y="20" width="600" height="28" rx="8" fill="#0F172A" stroke="#38bdf8" /><text x="360" y="39" text-anchor="middle" fill="#7dd3fc" font-family="monospace" font-size="12" font-weight="700">bridge network: aether_stack</text>${boxes}</svg>`;
-  };
+  const stackSvg = useMemo(() => renderStackSvg(selectedDockerIds), [selectedDockerIds]);
 
   return (
     <WorkbenchShell
@@ -142,14 +135,14 @@ export function App() {
       ]}
       activeMode={mode}
       onModeChange={(id) => setMode(id as Mode)}
-      getShareState={() => ({ mode, overlay: overlayOn, apiId: selectedApiId })}
+      getShareState={() => ({ mode, overlay: overlayOn, apiId: selectedApiId, ...shareableCompose({ docker: selectedDockerIds, rules: gitignoreRules, testPath }) })}
       actions={[
         { id: 'toggle-overlay', label: 'Toggle Chrome MV3 Overlay Injection', group: 'Overlay', run: () => setOverlayOn((v) => !v) },
         { id: 'run-api', label: 'Execute Current API Sandbox Request', group: 'API', run: () => { setMode('sandbox'); runApiRequest(); } },
       ]}
       exportBundle={{
         filenameBase: `list-radar-${mode}`,
-        svg: buildStackSvg,
+        svg: () => stackSvg,
         markdown: () =>
           `# list-radar sample catalog\n\nBuilt-in example data, not live GitHub figures.\n\n| Project | List | Stars | License | Status |\n| :--- | :--- | ---: | :--- | :---: |\n` +
           filteredCatalog.map((i) => `| ${i.name} | \`${i.listSource}\` | ${i.stars.toLocaleString()} | ${i.license} | ${i.alive ? 'ALIVE' : 'DEAD'} |`).join('\n'),
@@ -201,6 +194,7 @@ export function App() {
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                aria-label="Filter the list"
                 placeholder="Filter awesome lists..."
                 className="w-48 rounded-lg border border-[#1E293B] bg-[#070B14] py-1 pl-8 pr-2.5 font-mono text-xs text-slate-100"
               />
@@ -275,8 +269,8 @@ export function App() {
 
       {/* MODE 2: INLINE API SANDBOX */}
       {mode === 'sandbox' && (
-        <div className="grid flex-1 overflow-hidden lg:grid-cols-[0.95fr_1.25fr]">
-          <section className="flex flex-col space-y-4 overflow-y-auto border-r border-[#1E293B] p-5">
+        <div className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[0.95fr_1.25fr] lg:overflow-hidden">
+          <section className="flex flex-col space-y-4 border-[#1E293B] p-5 lg:overflow-y-auto lg:border-r">
             <div className="flex flex-wrap gap-1.5">
               {apiItems.map((a) => (
                 <button
@@ -305,7 +299,9 @@ export function App() {
                 <input
                   value={reqUrl}
                   onChange={(e) => setReqUrl(e.target.value)}
-                  className="flex-1 rounded-lg border border-[#1E293B] bg-[#070B14] px-3 py-1.5 font-mono text-xs text-cyan-100"
+                  onKeyDown={(e) => e.key === 'Enter' && runApiRequest()}
+                  aria-label="Request URL"
+                  className="min-w-0 flex-1 rounded-lg border border-[#1E293B] bg-[#070B14] px-3 py-1.5 font-mono text-xs text-cyan-100"
                 />
                 <button
                   type="button"
@@ -318,12 +314,13 @@ export function App() {
               <textarea
                 value={reqHeaders}
                 onChange={(e) => setReqHeaders(e.target.value)}
+                aria-label="Request headers"
                 className="h-16 w-full rounded-lg border border-[#1E293B] bg-[#070B14] p-2.5 font-mono text-xs text-slate-300"
               />
             </div>
 
             {/* Generated Typed Code / Zod Export */}
-            <div className="flex flex-1 flex-col rounded-xl border border-[#1E293B] bg-[#0F172A] overflow-hidden">
+            <div className="flex min-h-48 flex-1 flex-col rounded-xl border border-[#1E293B] bg-[#0F172A] overflow-hidden">
               <div className="flex items-center justify-between border-b border-[#1E293B] px-3.5 py-2 text-xs">
                 <div className="flex gap-1">
                   {(['zod', 'fetch', 'curl'] as const).map((t) => (
@@ -344,7 +341,9 @@ export function App() {
                       await navigator.clipboard.writeText(generatedSnippet);
                       setCopiedCode(true);
                       setTimeout(() => setCopiedCode(false), 1500);
-                    } catch {}
+                    } catch {
+                      // The button keeps its picture, so that nothing claims a copy; the text can be selected by hand.
+                    }
                   }}
                   className="inline-flex items-center gap-1 font-mono text-[11px] text-cyan-300"
                 >
@@ -355,7 +354,7 @@ export function App() {
             </div>
           </section>
 
-          <section className="flex flex-col space-y-4 overflow-y-auto bg-[#0F172A] p-5">
+          <section className="flex flex-col space-y-4 bg-[#0F172A] p-5 lg:overflow-y-auto">
             <div className="rounded-xl border border-[#1E293B] bg-[#070B14] p-4">
               <div data-testid="api-status" className="flex items-center justify-between font-mono text-xs">
                 {live ? (
@@ -386,7 +385,7 @@ export function App() {
               {live?.error && <p role="alert" className="mt-2 text-xs text-rose-300">{live.error}</p>}
             </div>
 
-            <div className="flex-1 rounded-xl border border-[#1E293B] bg-[#070B14] p-4 overflow-auto">
+            <div className="min-h-48 flex-1 rounded-xl border border-[#1E293B] bg-[#070B14] p-4 overflow-auto">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
                 <Code2 className="h-3.5 w-3.5 text-cyan-400" /> Formatted JSON Response Tree
               </div>
@@ -398,9 +397,9 @@ export function App() {
 
       {/* MODE 3: DOCKER-COMPOSE & .GITIGNORE VISUAL STUDIO */}
       {mode === 'compose' && (
-        <div className="grid flex-1 overflow-hidden lg:grid-cols-2">
+        <div className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-2 lg:overflow-hidden">
           {/* Self-Hosted Docker Compose Composer */}
-          <section className="flex flex-col space-y-4 overflow-y-auto border-r border-[#1E293B] p-5">
+          <section className="flex flex-col space-y-4 border-[#1E293B] p-5 lg:overflow-y-auto lg:border-r">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-300">
                 <Container className="h-4 w-4" /> Self-Hosted Stack Composer (`docker-compose.yml`)
@@ -436,16 +435,16 @@ export function App() {
 
             {/* Interactive SVG Network Wiring */}
             <div className="rounded-xl border border-[#1E293B] bg-[#0F172A] p-3 overflow-x-auto">
-              <div dangerouslySetInnerHTML={{ __html: buildStackSvg() }} />
+              <div dangerouslySetInnerHTML={{ __html: stackSvg }} />
             </div>
 
-            <pre className="flex-1 overflow-auto rounded-xl border border-[#1E293B] bg-[#0F172A] p-4 font-mono text-[11.5px] leading-5 text-emerald-200">
+            <pre className="min-h-48 flex-1 overflow-auto rounded-xl border border-[#1E293B] bg-[#0F172A] p-4 font-mono text-[11.5px] leading-5 text-emerald-200">
               {composeYaml}
             </pre>
           </section>
 
           {/* .gitignore Rule-Precedence Tester */}
-          <section className="flex flex-col space-y-4 overflow-y-auto bg-[#0F172A] p-5">
+          <section className="flex flex-col space-y-4 bg-[#0F172A] p-5 lg:overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
                 <FileCode2 className="h-4 w-4" /> `.gitignore` Rule-Precedence Tree Tester
@@ -463,8 +462,9 @@ export function App() {
               <input
                 value={testPath}
                 onChange={(e) => setTestPath(e.target.value)}
+                aria-label="Path to test"
                 placeholder="Type file path e.g. dist/app.js or .env.example"
-                className="flex-1 rounded-lg border border-[#1E293B] bg-[#070B14] px-3 py-2 font-mono text-xs text-cyan-200 focus:border-cyan-500 focus:outline-none"
+                className="min-w-0 flex-1 rounded-lg border border-[#1E293B] bg-[#070B14] px-3 py-2 font-mono text-xs text-cyan-200 focus:border-cyan-500 focus:outline-none"
               />
               {['.env.local', '.env.example', 'node_modules/pkg/index.js', '.vscode/extensions.json'].map((sample) => (
                 <button
@@ -482,7 +482,8 @@ export function App() {
               value={gitignoreRules}
               onChange={(e) => setGitignoreRules(e.target.value)}
               spellCheck={false}
-              className="h-44 w-full resize-none rounded-xl border border-[#1E293B] bg-[#070B14] p-3.5 font-mono text-xs leading-5 text-slate-200 focus:outline-none"
+              aria-label=".gitignore rules"
+              className="h-44 w-full shrink-0 resize-none rounded-xl border border-[#1E293B] bg-[#070B14] p-3.5 font-mono text-xs leading-5 text-slate-200 focus:outline-none"
             />
 
             <div className="space-y-1.5 rounded-xl border border-[#1E293B] bg-[#070B14] p-4">
