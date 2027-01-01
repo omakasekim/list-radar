@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.2 - 2027-01-02
+
+### Fixed
+- On a phone the API sandbox and the compose view were cut into two short scrolling halves, in which the generated code had no height and the `.gitignore` editor showed one line. The sections now follow each other at full height.
+- API sandbox: a very deeply nested JSON answer blanked the whole page; it is now shown as text. A request to a server that never answers ends after 30 seconds. Enter in the URL field sends the request.
+- Compose: with five containers (Immich with Traefik and Grafana) two of them hung beside the network bar in the picture. Image names that do not fit end in "…".
+- Share links left out the selected containers, the `.gitignore` rules and the tested path. A link opened in a tab that already shows the page did nothing. The URL and headers of the sandbox stay out of links, because they can hold a key.
+- The command palette could not run a command with the keyboard. Arrow keys and Enter now work. Shortcuts no longer change the page behind an open dialog, and they keep working after a checkbox was used.
+- Extension: uploaded pictures and other pages of GitHub were counted as repositories, the switch reached only the tab in front, and the version number had stayed at 1.1.0.
+
+### Changed
+- PNG exports have twice the resolution.
+
 ## 1.1.1 - 2026-12-24
 
 ### Fixed
